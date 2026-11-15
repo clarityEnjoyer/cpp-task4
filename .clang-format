@@ -1,0 +1,99 @@
+# Bazowy styl i standard języka
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: Latest
+
+# 3.1. Szerokość linii (max 80 znaków)
+
+ColumnLimit: 80
+
+# 3.2.1. Wcięcia (4 spacje na blok, użycie spacji)
+
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ContinuationIndentWidth: 4
+NamespaceIndentation: Inner
+
+# 3.2.2. Odstępy pionowe
+
+MaxEmptyLinesToKeep: 1
+KeepEmptyLinesAtTheStartOfBlocks: false
+
+# 3.2.3 & 3.5.2. Nawiasy klamrowe i słowa kluczowe (styl K&R z "else" w nowej linii)
+
+BreakTemplateDeclarations: Yes
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: false
+  AfterClass: false
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterFunction: false
+  AfterNamespace: false
+  AfterObjCDeclaration: false
+  AfterStruct: false
+  AfterUnion: false
+  AfterExternBlock: false
+  BeforeCatch: true
+  BeforeElse: true
+  BeforeLambdaBody: false
+  IndentBraces: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+  SplitEmptyNamespace: true
+
+# 3.5.1. Wskaźniki przyklejone do nazwy zmiennej (typ *nazwa)
+
+PointerAlignment: Right
+
+# 3.2.3. Odstępy poziome (spacje przed i po operatorach/nawiasach)
+
+SpaceBeforeParens: ControlStatements
+SpaceBeforeAssignmentOperators: true
+SpaceAfterCStyleCast: false
+SpaceAfterLogicalNot: false
+
+# Odstępy wewnątrz nawiasów (brak spacji wewnątrz (), [], {})
+
+SpacesInParentheses: false
+SpacesInSquareBrackets: false
+SpacesInAngles: false
+SpacesInContainerLiterals: false
+SpaceInEmptyBlock: false
+
+# Przecinki i dwukropki
+
+SpaceBeforeRangeBasedForLoopColon: true
+
+# 3.5.2. Zachowanie klamer w instrukcjach warunkowych
+
+# 'Insert' automatycznie dodaje brakujące klamry zgodnie z zaleceniem z rozdziału 3.5.2
+
+InsertBraces: true
+
+
+# Dzielenie długich linii i wywołań
+
+AlignAfterOpenBracket: BlockIndent
+AlignOperands: AlignAfterOperator
+AlignConsecutiveAssignments:
+  Enabled: true
+  AcrossEmptyLines: false
+  AcrossComments: false
+AlignConsecutiveDeclarations:
+    Enabled: false
+    AlignFunctionDeclarations: false
+BinPackArguments: false
+BinPackParameters: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: Inline
+# AllowShortIfStatementsOnASingleLine: Never
+AllowShortLambdasOnASingleLine: Inline
+
+# Styl funkcyjny, pipelining (np. ranges) i wyrażenia lambda
+LambdaBodyIndentation: OuterScope
+BreakBeforeBinaryOperators: NonAssignment
+BreakBinaryOperations: Never
+# Prefer breaking after '=' over deep alignment to the right
+PenaltyIndentedWhitespace: 20
