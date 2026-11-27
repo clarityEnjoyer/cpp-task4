@@ -1,0 +1,204 @@
+#ifndef STRONG_H
+#define STRONG_H
+
+#include <concepts>
+#include <type_traits>
+#include <utility>
+
+// A set of skills. Sets may be nested; strong treats a set as its contents.
+template <typename... Skills> struct skills {};
+
+// Families of built-in skills. At most one explicitly listed skill may belong
+// to a given family.
+namespace ops {
+struct access {};
+struct addition {};
+struct scaling {};
+struct equality {};
+struct ordering {};
+struct printing {};
+struct hashing {};
+} // namespace ops
+
+namespace strong_detail {
+
+// Wraps a skill list in a value, so that lists can be joined by folding
+// operator+ inside decltype.
+template <typename List> struct box {
+  using type = List;
+};
+
+// Used only in unevaluated context, hence declared but never defined.
+template <typename... As, typename... Bs>
+consteval auto operator+(box<skills<As...>>, box<skills<Bs...>>)
+    -> box<skills<As..., Bs...>>;
+
+template <typename... Lists>
+using concat_t =
+    typename decltype((box<skills<>>{} + ... + box<Lists>{}))::type;
+
+// Replaces every (possibly nested) skill set with its contents, keeping order.
+template <typename Skill> struct flatten {
+  using type = skills<Skill>;
+};
+
+template <typename... Skills> struct flatten<skills<Skills...>> {
+  using type = concat_t<typename flatten<Skills>::type...>;
+};
+
+template <typename Skill> using flatten_t = typename flatten<Skill>::type;
+
+// Detection of the optional members of a skill.
+template <typename Skill>
+concept has_family = requires { typename Skill::family; };
+
+template <typename Skill>
+concept has_needs = requires { typename Skill::needs; };
+
+template <typename Skill, typename Self>
+concept has_mixin = requires { typename Skill::template mixin<Self>; };
+
+// A skill without accepts supports every value type.
+template <typename Skill, typename T> constexpr bool accepts_v = true;
+
+template <typename Skill, typename T>
+  requires requires { Skill::template accepts<T>; }
+constexpr bool accepts_v<Skill, T> = Skill::template accepts<T>;
+
+// Flat list of direct dependencies; empty for a skill without needs.
+template <typename Skill> struct needs_of {
+  using type = skills<>;
+};
+
+template <has_needs Skill> struct needs_of<Skill> {
+  using type = flatten_t<typename Skill::needs>;
+};
+
+template <typename Skill> using needs_of_t = typename needs_of<Skill>::type;
+
+// Skills without a family never share one.
+template <typename A, typename B>
+concept same_family =
+    has_family<A> && has_family<B> &&
+    std::is_same_v<typename A::family, typename B::family>;
+
+// A skill clashes with another one if it is the same skill or a member of
+// the same family.
+template <typename A, typename B>
+concept clashes = std::is_same_v<A, B> || same_family<A, B>;
+
+template <typename Skill, typename List> constexpr bool clashes_with_any_v = false;
+
+template <typename Skill, typename... Skills>
+constexpr bool clashes_with_any_v<Skill, skills<Skills...>> =
+    (clashes<Skill, Skills> || ...);
+
+// Dependency completion: takes dependencies from the front of Queue and
+// appends those that do not clash with Result. Dependencies of an appended
+// skill wait at the back of Queue. Skipped skills add nothing, so cyclic
+// dependencies terminate.
+template <typename Result, typename Queue> struct complete;
+
+template <typename Result> struct complete<Result, skills<>> {
+  using type = Result;
+};
+
+template <typename Result, typename Next, typename... Rest>
+  requires clashes_with_any_v<Next, Result>
+struct complete<Result, skills<Next, Rest...>> {
+  using type = typename complete<Result, skills<Rest...>>::type;
+};
+
+template <typename Result, typename Next, typename... Rest>
+struct complete<Result, skills<Next, Rest...>> {
+  using type =
+      typename complete<concat_t<Result, skills<Next>>,
+                        concat_t<skills<Rest...>, needs_of_t<Next>>>::type;
+};
+
+template <typename ExplicitList> struct full_skills;
+
+template <typename... Explicit> struct full_skills<skills<Explicit...>> {
+  using type = typename complete<skills<Explicit...>,
+                                 concat_t<needs_of_t<Explicit>...>>::type;
+};
+
+// The full list of skills: the explicit list followed by the dependencies.
+template <typename... Skills>
+using full_skills_t =
+    typename full_skills<flatten_t<skills<Skills...>>>::type;
+
+} // namespace strong_detail
+
+template <typename T, typename Tag, typename... Skills> class strong;
+
+namespace strong_detail {
+
+template <typename S> constexpr bool is_strong = false;
+
+template <typename T, typename Tag, typename... Skills>
+constexpr bool is_strong<strong<T, Tag, Skills...>> = true;
+
+// Unions are class types too, so they are allowed alongside classes.
+template <typename T>
+concept valid_value_type =
+    !std::is_const_v<T> && !std::is_volatile_v<T> &&
+    (std::is_arithmetic_v<T> || std::is_pointer_v<T> ||
+     ((std::is_class_v<T> || std::is_union_v<T>) && !std::is_abstract_v<T>));
+
+// Inherits the mixin of every skill on the list. All mixins of built-in
+// skills are empty, so the empty base optimization keeps the size unchanged.
+template <typename Self, typename SkillList> struct mixins;
+
+template <typename Self, typename... Skills>
+struct mixins<Self, skills<Skills...>>
+    : public Skills::template mixin<Self>... {};
+
+} // namespace strong_detail
+
+template <typename S>
+constexpr bool is_strong_v = strong_detail::is_strong<std::remove_cvref_t<S>>;
+
+// The only way for mixins to reach the stored value.
+class skill_access {
+public:
+  // Keeps the constness and value category of the argument.
+  template <typename S>
+    requires is_strong_v<S>
+  static constexpr decltype(auto) get(S &&s) {
+    return std::forward_like<S>(s.value_);
+  }
+};
+
+template <typename T, typename Tag, typename... Skills>
+class strong : public strong_detail::mixins<
+                   strong<T, Tag, Skills...>,
+                   strong_detail::full_skills_t<Skills...>> {
+  static_assert(strong_detail::valid_value_type<T>,
+                "strong: the value type must be an arithmetic type, a "
+                "pointer or a non-abstract class type, without const or "
+                "volatile");
+
+public:
+  using value_type = T;
+  using tag_type = Tag;
+
+  constexpr strong()
+    requires std::default_initializable<T>
+      : value_() {}
+
+  // Values of other strong types are rejected; converting between strong
+  // types is the job of the convertible_to skill.
+  template <typename... Args>
+    requires(sizeof...(Args) > 0) && std::constructible_from<T, Args...> &&
+            (!is_strong_v<Args> && ...)
+  constexpr explicit strong(Args &&...args)
+      : value_(std::forward<Args>(args)...) {}
+
+private:
+  friend class skill_access;
+
+  T value_;
+};
+
+#endif // STRONG_H
