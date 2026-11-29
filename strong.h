@@ -211,6 +211,17 @@ template <auto Cmp> struct equal_from_cmp {
   }
 };
 
+// Generic functor wrapping std::hash<T> for the default hashable alias.
+struct default_hasher {
+  template <typename T>
+    requires requires(const T &v) {
+      { std::hash<T>{}(v) } -> std::convertible_to<std::size_t>;
+    }
+  constexpr std::size_t operator()(const T &v) const {
+    return std::hash<T>{}(v);
+  }
+};
+
 } // namespace strong_detail
 
 template <typename S>
@@ -489,5 +500,78 @@ struct divisible_by {
     }
   };
 };
+
+template <auto H> struct hashable_with {
+  using family = ops::hashing;
+  using needs = equality;
+
+  template <typename T>
+  static constexpr bool accepts = requires(const T &v) {
+    { H(v) } -> std::convertible_to<std::size_t>;
+  };
+
+  // Hashing runs via std::hash<S> so strong gains no extra public members.
+  template <typename Self> struct mixin {};
+};
+
+using hashable = hashable_with<strong_detail::default_hasher{}>;
+
+namespace strong_detail {
+
+template <typename List, typename F> struct find_family;
+
+template <typename First, typename... Rest, typename F>
+  requires in_family<First, F>
+struct find_family<skills<First, Rest...>, F> {
+  using type = First;
+};
+
+template <typename First, typename... Rest, typename F>
+struct find_family<skills<First, Rest...>, F> {
+  using type = typename find_family<skills<Rest...>, F>::type;
+};
+
+template <typename Skill> struct hash_runner;
+
+template <auto H> struct hash_runner<hashable_with<H>> {
+  template <typename T> static constexpr std::size_t call(const T &v) {
+    return static_cast<std::size_t>(H(v));
+  }
+};
+
+template <typename Skill> inline constexpr bool is_hashable_with_v = false;
+
+template <auto H>
+inline constexpr bool is_hashable_with_v<hashable_with<H>> = true;
+
+template <typename S> struct strong_hash_skill;
+
+template <typename T, typename Tag, typename... Skills>
+struct strong_hash_skill<strong<T, Tag, Skills...>> {
+  using type =
+      typename find_family<full_skills_t<Skills...>, ops::hashing>::type;
+};
+
+// Activates std::hash<S> only for built-in hashable_with, so custom user
+// skills in ops::hashing can provide their own std::hash without clashing.
+template <typename S>
+concept has_builtin_hash =
+    is_strong<S> && has_family_v<S, ops::hashing> &&
+    is_hashable_with_v<typename strong_hash_skill<S>::type>;
+
+} // namespace strong_detail
+
+namespace std {
+
+template <typename S>
+  requires strong_detail::has_builtin_hash<S>
+struct hash<S> {
+  constexpr std::size_t operator()(const S &s) const {
+    using hash_skill = typename strong_detail::strong_hash_skill<S>::type;
+    return strong_detail::hash_runner<hash_skill>::call(skill_access::get(s));
+  }
+};
+
+} // namespace std
 
 #endif // STRONG_H
