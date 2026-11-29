@@ -384,11 +384,19 @@ constexpr Target construct_target(Value &&v) {
     if constexpr (std::same_as<std::remove_cvref_t<Value>, Target>) {
         return std::forward<Value>(v);
     }
-    else if constexpr (
-        is_strong_v<Target>
-        && std::constructible_from<underlying_raw_t<Target>, Value>
-    ) {
-        return Target(direct_init_tag{}, std::forward<Value>(v));
+    else if constexpr (std::constructible_from<Target, Value>) {
+        return Target(std::forward<Value>(v));
+    }
+    else if constexpr (is_strong_v<Target>) {
+        if constexpr (
+            is_strong_v<underlying_raw_t<Target>>
+            && std::constructible_from<underlying_raw_t<Target>, Value>
+        ) {
+            return Target(direct_init_tag{}, std::forward<Value>(v));
+        }
+        else {
+            return Target(std::forward<Value>(v));
+        }
     }
     else {
         return Target(std::forward<Value>(v));
@@ -456,7 +464,7 @@ struct scalable {
     static constexpr bool accepts = requires(const T &v, const Scalar &s) {
         v * s;
         v / s;
-        requires std::constructible_from<T, decltype(v *s)>;
+        requires std::constructible_from<T, decltype(v * s)>;
         requires std::constructible_from<T, decltype(v / s)>;
     };
 
