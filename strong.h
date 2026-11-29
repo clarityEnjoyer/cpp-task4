@@ -154,6 +154,13 @@ template <typename Self, typename... Skills>
 struct mixins<Self, skills<Skills...>>
     : public Skills::template mixin<Self>... {};
 
+// Tag used by built-in skills to construct nested strong<strong<...>> values
+// without weakening strong's public constructor constraint.
+struct direct_init_tag {};
+
+template <typename Target, typename Value>
+constexpr Target construct_target(Value &&v);
+
 template <typename S> struct underlying;
 
 template <typename T, typename Tag, typename... Skills>
@@ -235,7 +242,61 @@ public:
 private:
   friend class skill_access;
 
+  template <typename Target, typename Value>
+  friend constexpr Target strong_detail::construct_target(Value &&);
+
+  template <typename V>
+    requires std::constructible_from<T, V>
+  constexpr strong(strong_detail::direct_init_tag, V &&v)
+      : value_(std::forward<V>(v)) {}
+
   T value_;
 };
+
+namespace strong_detail {
+
+template <typename S>
+using underlying_raw_t = typename underlying<std::remove_cvref_t<S>>::type;
+
+template <typename Target, typename Arg>
+concept target_constructible_from =
+    std::constructible_from<Target, Arg> ||
+    (is_strong_v<Target> &&
+     std::constructible_from<underlying_raw_t<Target>, Arg>);
+
+template <typename Target, typename Value>
+constexpr Target construct_target(Value &&v) {
+  if constexpr (std::same_as<std::remove_cvref_t<Value>, Target>) {
+    return std::forward<Value>(v);
+  } else if constexpr (is_strong_v<Target> &&
+                       std::constructible_from<underlying_raw_t<Target>,
+                                               Value>) {
+    return Target(direct_init_tag{}, std::forward<Value>(v));
+  } else {
+    return Target(std::forward<Value>(v));
+  }
+}
+
+template <typename X> struct unwrapped {
+  using type = X;
+};
+
+template <typename X>
+  requires is_strong_v<X>
+struct unwrapped<X> {
+  using type = underlying_raw_t<X>;
+};
+
+template <typename X> using unwrapped_t = typename unwrapped<X>::type;
+
+template <typename X> constexpr const auto &unwrap(const X &x) {
+  if constexpr (is_strong_v<X>) {
+    return skill_access::get(x);
+  } else {
+    return x;
+  }
+}
+
+} // namespace strong_detail
 
 #endif // STRONG_H
