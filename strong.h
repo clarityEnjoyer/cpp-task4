@@ -158,6 +158,45 @@ template <typename Self, typename... Skills>
 struct mixins<Self, skills<Skills...>>
     : public Skills::template mixin<Self>... {};
 
+// Number of occurrences of Skill on the list.
+template <typename Skill, typename... Skills>
+constexpr int count_v = (0 + ... + std::is_same_v<Skill, Skills>);
+
+// Whether a different skill on the list belongs to the family of Skill.
+template <typename Skill, typename... Skills>
+constexpr bool has_rival_v =
+    ((same_family<Skill, Skills> && !std::is_same_v<Skill, Skills>) || ...);
+
+// Correctness conditions of a strong type. The explicit list must not contain
+// a skill twice nor two skills of one family; every skill on the full list
+// must have a mixin and accept the value type.
+template <typename T, typename Self, typename ExplicitList, typename FullList>
+struct checks;
+
+template <typename T, typename Self, typename... Explicit, typename... Full>
+struct checks<T, Self, skills<Explicit...>, skills<Full...>> {
+  static constexpr bool unique_skills =
+      ((count_v<Explicit, Explicit...> == 1) && ...);
+  static constexpr bool unique_families =
+      (!has_rival_v<Explicit, Explicit...> && ...);
+  static constexpr bool have_mixins = (has_mixin<Full, Self> && ...);
+  static constexpr bool accepted = (accepts_v<Full, T> && ...);
+  static constexpr bool valid = valid_value_type<T> && unique_skills &&
+                                unique_families && have_mixins && accepted;
+};
+
+template <typename T, typename Tag, typename... Skills>
+using checks_t = checks<T, strong<T, Tag, Skills...>,
+                        flatten_t<skills<Skills...>>, full_skills_t<Skills...>>;
+
+// An invalid strong type inherits no mixins, so that the only errors reported
+// are the static assertions in strong.
+template <typename T, typename Tag, typename... Skills>
+using mixins_t =
+    mixins<strong<T, Tag, Skills...>,
+           std::conditional_t<checks_t<T, Tag, Skills...>::valid,
+                              full_skills_t<Skills...>, skills<>>>;
+
 // Tag used by built-in skills to construct nested strong<strong<...>> values
 // without weakening strong's public constructor constraint.
 struct direct_init_tag {};
@@ -254,13 +293,21 @@ public:
 };
 
 template <typename T, typename Tag, typename... Skills>
-class strong : public strong_detail::mixins<
-                   strong<T, Tag, Skills...>,
-                   strong_detail::full_skills_t<Skills...>> {
+class strong : public strong_detail::mixins_t<T, Tag, Skills...> {
+  using checks = strong_detail::checks_t<T, Tag, Skills...>;
+
   static_assert(strong_detail::valid_value_type<T>,
                 "strong: the value type must be an arithmetic type, a "
                 "pointer or a non-abstract class type, without const or "
                 "volatile");
+  static_assert(checks::unique_skills,
+                "strong: a skill is listed more than once");
+  static_assert(checks::unique_families,
+                "strong: two listed skills belong to the same family");
+  static_assert(checks::have_mixins,
+                "strong: a skill does not define a mixin class template");
+  static_assert(checks::accepted,
+                "strong: a skill does not accept the value type");
 
 public:
   using value_type = T;
