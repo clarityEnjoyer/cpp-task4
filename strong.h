@@ -154,10 +154,47 @@ template <typename Self, typename... Skills>
 struct mixins<Self, skills<Skills...>>
     : public Skills::template mixin<Self>... {};
 
+template <typename S> struct underlying;
+
+template <typename T, typename Tag, typename... Skills>
+struct underlying<strong<T, Tag, Skills...>> {
+  using type = T;
+};
+
+// Checks whether a single skill belongs to family F.
+// Reused by list_has_family_v and find_family.
+template <typename Skill, typename F>
+concept in_family =
+    has_family<Skill> && std::is_same_v<typename Skill::family, F>;
+
+// Checks whether a flattened/full skill list contains any skill in family F.
+// Called by has_family_v on full_skills_t<Skills...>.
+template <typename List, typename F>
+inline constexpr bool list_has_family_v = false;
+
+template <typename... Skills, typename F>
+inline constexpr bool list_has_family_v<skills<Skills...>, F> =
+    (in_family<Skills, F> || ...);
+
 } // namespace strong_detail
 
 template <typename S>
 constexpr bool is_strong_v = strong_detail::is_strong<std::remove_cvref_t<S>>;
+
+template <typename S>
+  requires strong_detail::is_strong<S>
+using underlying_t = typename strong_detail::underlying<S>::type;
+
+// Public type trait: true iff S is a strong type whose full skill list
+// (explicit skills + BFS dependencies) contains a skill in family F.
+// Used by user code/tests and by std::hash<S> to enable hashing conditionally.
+template <typename S, typename F>
+inline constexpr bool has_family_v = false;
+
+template <typename T, typename Tag, typename... Skills, typename F>
+inline constexpr bool has_family_v<strong<T, Tag, Skills...>, F> =
+    strong_detail::list_has_family_v<strong_detail::full_skills_t<Skills...>,
+                                     F>;
 
 // The only way for mixins to reach the stored value.
 class skill_access {
