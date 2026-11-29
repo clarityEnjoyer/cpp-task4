@@ -1,7 +1,11 @@
 #ifndef STRONG_H
 #define STRONG_H
 
+#include <compare>
 #include <concepts>
+#include <cstddef>
+#include <functional>
+#include <ostream>
 #include <type_traits>
 #include <utility>
 
@@ -183,6 +187,30 @@ template <typename... Skills, typename F>
 inline constexpr bool list_has_family_v<skills<Skills...>, F> =
     (in_family<Skills, F> || ...);
 
+// Structural string wrapper so C++20 lets string literals (e.g. "m/s") be
+// passed as template arguments to printable<"m/s">. CTAD deduces N from the
+// literal's array size and copies the characters at compile time.
+template <std::size_t N> struct fixed_string {
+  char data[N]{};
+
+  constexpr fixed_string(const char (&str)[N]) {
+    for (std::size_t i = 0; i < N; ++i) {
+      data[i] = str[i];
+    }
+  }
+};
+
+// Equality predicate derived from a three-way comparator for ordered_with.
+template <auto Cmp> struct equal_from_cmp {
+  template <typename T>
+    requires requires(const T &a, const T &b) {
+      { Cmp(a, b) == 0 } -> std::convertible_to<bool>;
+    }
+  constexpr bool operator()(const T &a, const T &b) const {
+    return Cmp(a, b) == 0;
+  }
+};
+
 } // namespace strong_detail
 
 template <typename S>
@@ -298,5 +326,168 @@ template <typename X> constexpr const auto &unwrap(const X &x) {
 }
 
 } // namespace strong_detail
+
+// Built-in skills.
+
+struct readable {
+  using family = ops::access;
+
+  template <typename Self> struct mixin {
+    constexpr const auto &value() const {
+      return skill_access::get(static_cast<const Self &>(*this));
+    }
+  };
+};
+
+template <auto Op> struct addable_with {
+  using family = ops::addition;
+
+  template <typename T>
+  static constexpr bool accepts = requires(const T &a, const T &b) {
+    Op(a, b);
+    requires std::constructible_from<T, decltype(Op(a, b))>;
+  };
+
+  template <typename Self> struct mixin {
+    friend constexpr Self operator+(const Self &a, const Self &b) {
+      return strong_detail::construct_target<Self>(
+          Op(skill_access::get(a), skill_access::get(b)));
+    }
+
+    constexpr Self &operator+=(const Self &rhs) {
+      Self &self = static_cast<Self &>(*this);
+      self = self + rhs;
+      return self;
+    }
+  };
+};
+
+using addable = addable_with<std::plus<>{}>;
+
+template <typename Scalar> struct scalable {
+  using family = ops::scaling;
+
+  template <typename T>
+  static constexpr bool accepts = requires(const T &v, const Scalar &s) {
+    v * s;
+    v / s;
+    requires std::constructible_from<T, decltype(v * s)>;
+    requires std::constructible_from<T, decltype(v / s)>;
+  };
+
+  template <typename Self> struct mixin {
+    friend constexpr Self operator*(const Self &a, const Scalar &s) {
+      return strong_detail::construct_target<Self>(skill_access::get(a) * s);
+    }
+
+    // Both a * s and s * a compute va * s per specification.
+    friend constexpr Self operator*(const Scalar &s, const Self &a) {
+      return a * s;
+    }
+
+    friend constexpr Self operator/(const Self &a, const Scalar &s) {
+      return strong_detail::construct_target<Self>(skill_access::get(a) / s);
+    }
+
+    constexpr Self &operator*=(const Scalar &s) {
+      Self &self = static_cast<Self &>(*this);
+      self = self * s;
+      return self;
+    }
+
+    constexpr Self &operator/=(const Scalar &s) {
+      Self &self = static_cast<Self &>(*this);
+      self = self / s;
+      return self;
+    }
+  };
+};
+
+template <auto Eq> struct equality_with {
+  using family = ops::equality;
+
+  template <typename T>
+  static constexpr bool accepts = requires(const T &a, const T &b) {
+    { Eq(a, b) } -> std::convertible_to<bool>;
+  };
+
+  template <typename Self> struct mixin {
+    friend constexpr bool operator==(const Self &a, const Self &b) {
+      return static_cast<bool>(
+          Eq(skill_access::get(a), skill_access::get(b)));
+    }
+  };
+};
+
+using equality = equality_with<std::equal_to<>{}>;
+
+template <auto Cmp> struct ordered_with {
+  using family = ops::ordering;
+  using needs = equality_with<strong_detail::equal_from_cmp<Cmp>{}>;
+
+  template <typename T>
+  static constexpr bool accepts = requires(const T &a, const T &b) {
+    { Cmp(a, b) == 0 } -> std::convertible_to<bool>;
+    { Cmp(a, b) < 0 } -> std::convertible_to<bool>;
+  };
+
+  template <typename Self> struct mixin {
+    friend constexpr auto operator<=>(const Self &a, const Self &b) {
+      return Cmp(skill_access::get(a), skill_access::get(b));
+    }
+  };
+};
+
+using ordered = ordered_with<std::compare_three_way{}>;
+
+template <strong_detail::fixed_string Suffix = ""> struct printable {
+  using family = ops::printing;
+
+  template <typename T>
+  static constexpr bool accepts = requires(std::ostream &os, const T &v) {
+    { os << v } -> std::convertible_to<std::ostream &>;
+  };
+
+  template <typename Self> struct mixin {
+    friend std::ostream &operator<<(std::ostream &os, const Self &a) {
+      return os << skill_access::get(a) << Suffix.data;
+    }
+  };
+};
+
+template <typename Target, auto Conv = std::identity{}> struct convertible_to {
+  template <typename T>
+  static constexpr bool accepts = requires(const T &v) {
+    Conv(v);
+    requires strong_detail::target_constructible_from<Target,
+                                                      decltype(Conv(v))>;
+  };
+
+  template <typename Self> struct mixin {
+    constexpr explicit operator Target() const {
+      const auto &self = static_cast<const Self &>(*this);
+      return strong_detail::construct_target<Target>(
+          Conv(skill_access::get(self)));
+    }
+  };
+};
+
+template <typename Other, typename Result, auto Op = std::divides<>{}>
+struct divisible_by {
+  template <typename T>
+  static constexpr bool accepts =
+      requires(const T &a, const strong_detail::unwrapped_t<Other> &o) {
+        Op(a, o);
+        requires strong_detail::target_constructible_from<
+            Result, decltype(Op(a, o))>;
+      };
+
+  template <typename Self> struct mixin {
+    friend constexpr Result operator/(const Self &a, const Other &o) {
+      return strong_detail::construct_target<Result>(
+          Op(skill_access::get(a), strong_detail::unwrap(o)));
+    }
+  };
+};
 
 #endif // STRONG_H
