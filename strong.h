@@ -379,12 +379,6 @@ namespace strong_detail {
 template <typename S>
 using underlying_raw_t = typename underlying<std::remove_cvref_t<S>>::type;
 
-template <typename Target, typename Arg>
-concept target_constructible_from =
-    std::constructible_from<Target, Arg>
-    || (is_strong_v<Target>
-        && std::constructible_from<underlying_raw_t<Target>, Arg>);
-
 template <typename Target, typename Value>
 constexpr Target construct_target(Value &&v) {
     if constexpr (std::same_as<std::remove_cvref_t<Value>, Target>) {
@@ -400,20 +394,6 @@ constexpr Target construct_target(Value &&v) {
         return Target(std::forward<Value>(v));
     }
 }
-
-template <typename X>
-struct unwrapped {
-    using type = X;
-};
-
-template <typename X>
-    requires is_strong_v<X>
-struct unwrapped<X> {
-    using type = underlying_raw_t<X>;
-};
-
-template <typename X>
-using unwrapped_t = typename unwrapped<X>::type;
 
 template <typename X>
 constexpr const auto &unwrap(const X &x) {
@@ -517,11 +497,6 @@ template <auto Eq>
 struct equality_with {
     using family = ops::equality;
 
-    template <typename T>
-    static constexpr bool accepts = requires(const T &a, const T &b) {
-        { Eq(a, b) } -> std::convertible_to<bool>;
-    };
-
     template <typename Self>
     struct mixin {
         friend constexpr bool operator==(const Self &a, const Self &b) {
@@ -539,12 +514,6 @@ struct ordered_with {
     using family = ops::ordering;
     using needs  = equality_with<strong_detail::equal_from_cmp<Cmp>{}>;
 
-    template <typename T>
-    static constexpr bool accepts = requires(const T &a, const T &b) {
-        { Cmp(a, b) == 0 } -> std::convertible_to<bool>;
-        { Cmp(a, b) < 0 } -> std::convertible_to<bool>;
-    };
-
     template <typename Self>
     struct mixin {
         friend constexpr auto operator<=>(const Self &a, const Self &b) {
@@ -559,11 +528,6 @@ template <strong_detail::fixed_string Suffix = "">
 struct printable {
     using family = ops::printing;
 
-    template <typename T>
-    static constexpr bool accepts = requires(std::ostream &os, const T &v) {
-        { os << v } -> std::convertible_to<std::ostream &>;
-    };
-
     template <typename Self>
     struct mixin {
         friend std::ostream &operator<<(std::ostream &os, const Self &a) {
@@ -574,13 +538,6 @@ struct printable {
 
 template <typename Target, auto Conv = std::identity{}>
 struct convertible_to {
-    template <typename T>
-    static constexpr bool accepts = requires(const T &v) {
-        Conv(v);
-        requires strong_detail::
-            target_constructible_from<Target, decltype(Conv(v))>;
-    };
-
     template <typename Self>
     struct mixin {
         constexpr explicit operator Target() const {
@@ -594,14 +551,6 @@ struct convertible_to {
 
 template <typename Other, typename Result, auto Op = std::divides<>{}>
 struct divisible_by {
-    template <typename T>
-    static constexpr bool accepts =
-        requires(const T &a, const strong_detail::unwrapped_t<Other> &o) {
-            Op(a, o);
-            requires strong_detail::
-                target_constructible_from<Result, decltype(Op(a, o))>;
-        };
-
     template <typename Self>
     struct mixin {
         friend constexpr Result operator/(const Self &a, const Other &o) {
@@ -616,11 +565,6 @@ template <auto H>
 struct hashable_with {
     using family = ops::hashing;
     using needs  = equality;
-
-    template <typename T>
-    static constexpr bool accepts = requires(const T &v) {
-        { H(v) } -> std::convertible_to<std::size_t>;
-    };
 
     // Hashing runs via std::hash<S> so strong gains no extra public members.
     template <typename Self>
