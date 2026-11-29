@@ -65,15 +65,17 @@ template <typename Skill>
 concept has_needs = requires { typename Skill::needs; };
 
 template <typename Skill, typename Self>
-concept has_mixin = requires { typename Skill::template mixin<Self>; };
+concept has_mixin =
+    requires { typename Skill::template mixin<Self>; }
+    && std::is_class_v<typename Skill::template mixin<Self>>;
 
 // A skill without accepts supports every value type.
 template <typename Skill, typename T>
-constexpr bool accepts_v = true;
+inline constexpr bool accepts_v = true;
 
 template <typename Skill, typename T>
     requires requires { Skill::template accepts<T>; }
-constexpr bool accepts_v<Skill, T> = Skill::template accepts<T>;
+inline constexpr bool accepts_v<Skill, T> = Skill::template accepts<T>;
 
 // Flat list of direct dependencies; empty for a skill without needs.
 template <typename Skill>
@@ -101,10 +103,10 @@ template <typename A, typename B>
 concept clashes = std::is_same_v<A, B> || same_family<A, B>;
 
 template <typename Skill, typename List>
-constexpr bool clashes_with_any_v = false;
+inline constexpr bool clashes_with_any_v = false;
 
 template <typename Skill, typename... Skills>
-constexpr bool clashes_with_any_v<Skill, skills<Skills...>> =
+inline constexpr bool clashes_with_any_v<Skill, skills<Skills...>> =
     (clashes<Skill, Skills> || ...);
 
 // Dependency completion: takes dependencies from the front of Queue and
@@ -154,10 +156,10 @@ class strong;
 namespace strong_detail {
 
 template <typename S>
-constexpr bool is_strong = false;
+inline constexpr bool is_strong = false;
 
 template <typename T, typename Tag, typename... Skills>
-constexpr bool is_strong<strong<T, Tag, Skills...>> = true;
+inline constexpr bool is_strong<strong<T, Tag, Skills...>> = true;
 
 // Unions are class types too, so they are allowed alongside classes.
 template <typename T>
@@ -178,12 +180,21 @@ struct mixins<Self, skills<Skills...>>
 
 // Number of occurrences of Skill on the list.
 template <typename Skill, typename... Skills>
-constexpr int count_v = (0 + ... + std::is_same_v<Skill, Skills>);
+inline constexpr int count_v = (0 + ... + std::is_same_v<Skill, Skills>);
 
 // Whether a different skill on the list belongs to the family of Skill.
 template <typename Skill, typename... Skills>
-constexpr bool has_rival_v =
+inline constexpr bool has_rival_v =
     ((same_family<Skill, Skills> && !std::is_same_v<Skill, Skills>) || ...);
+
+// Evaluates accepts_v only when T is a valid value type, avoiding hard errors
+// in skill accepts templates on types such as void.
+template <bool ValidT, typename T, typename... Full>
+inline constexpr bool all_accepted_v = true;
+
+template <typename T, typename... Full>
+inline constexpr bool all_accepted_v<true, T, Full...> =
+    (accepts_v<Full, T> && ...);
 
 // Correctness conditions of a strong type. The explicit list must not contain
 // a skill twice nor two skills of one family; every skill on the full list
@@ -198,7 +209,8 @@ struct checks<T, Self, skills<Explicit...>, skills<Full...>> {
     static constexpr bool unique_families =
         (!has_rival_v<Explicit, Explicit...> && ...);
     static constexpr bool have_mixins = (has_mixin<Full, Self> && ...);
-    static constexpr bool accepted    = (accepts_v<Full, T> && ...);
+    static constexpr bool accepted =
+        all_accepted_v<valid_value_type<T>, T, Full...>;
     static constexpr bool valid =
         valid_value_type<T> && unique_skills && unique_families && have_mixins
         && accepted;
@@ -291,7 +303,8 @@ struct default_hasher {
 } // namespace strong_detail
 
 template <typename S>
-constexpr bool is_strong_v = strong_detail::is_strong<std::remove_cvref_t<S>>;
+inline constexpr bool is_strong_v =
+    strong_detail::is_strong<std::remove_cvref_t<S>>;
 
 template <typename S>
     requires strong_detail::is_strong<S>
